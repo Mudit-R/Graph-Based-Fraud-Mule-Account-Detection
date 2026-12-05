@@ -68,6 +68,21 @@ class Intake(BaseModel):
         return self
 
 
+class LivePayment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    transaction_id: Identifier
+    sender_account_id: Identifier
+    receiver_account_id: Identifier
+    payment_type: Literal["CASH_IN", "CASH_OUT", "DEBIT", "PAYMENT", "TRANSFER"]
+    amount: PaymentAmount
+    timestamp: EventTimestamp
+    merchant_id: Identifier | None = None
+    device_id: Identifier | None = None
+    ip_id: Identifier | None = None
+    bank_account_id: Identifier | None = None
+
+
 class Review(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -139,7 +154,10 @@ def create_app(
     alert_webhook: AlertWebhookConfig | None = None,
     webhook_client_factory=None,
     start_alert_worker: bool = True,
+    live_scorer=None,
 ) -> FastAPI:
+    if public_demo and live_scorer is not None:
+        raise ValueError("Live payment scoring requires a private case-review workspace.")
     if credentials is None:
         if analyst_id is None and token is None and public_demo:
             credentials = {"public-demo": {"role": "viewer", "token": token_urlsafe(48)}}
@@ -232,6 +250,22 @@ def create_app(
     can_ingest = Depends(require_capability("ingest_batches"))
     can_review = Depends(require_capability("review_cases"))
 
+    if live_scorer is not None:
+        from src.api.live_payments import LivePaymentIntake
+
+        live_intake = LivePaymentIntake(store, live_scorer)
+
+        @app.post("/live/payments", dependencies=[can_ingest], status_code=201)
+        def score_payment(request: LivePayment, response: Response):
+            """Ingest one ordered payment, score it and enqueue it for review above threshold."""
+            try:
+                result = live_intake.accept(request.model_dump())
+            except Conflict as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            if not result["created"]:
+                response.status_code = status.HTTP_200_OK
+            return result
+
     @app.get("/health")
     def health():
         with store.connect() as db:
@@ -265,8 +299,9 @@ def create_app(
         state: CaseState | None = None,
         limit: int = Query(default=50, ge=1, le=100),
         after: str = Query(default="", pattern=r"^([a-f0-9]{64})?$"),
+        recent: bool = False,
     ):
-        return {"cases": store.list_cases(state, limit, after)}
+        return {"cases": store.list_cases(state, limit, after, recent=recent)}
 
     @app.get("/cases/{case_id}", dependencies=[can_read])
     def detail(case_id: str):
@@ -379,6 +414,16 @@ def create_app_from_env() -> FastAPI:
         )
     configured = os.getenv("FRAUD_CASE_CREDENTIALS_JSON")
     alert_webhook = AlertWebhookConfig.from_env()
+    public_demo = os.getenv("FRAUD_CASE_PUBLIC_DEMO", "").lower() == "true"
+    live_scorer = None
+    checkpoint = os.getenv("FRAUD_LIVE_CHECKPOINT")
+    if checkpoint:
+        if public_demo:
+            raise ValueError("Live payment scoring requires a private case-review workspace.")
+        from src.api.live_payments import TemporalPaymentScorer
+
+        threshold = os.getenv("FRAUD_LIVE_THRESHOLD")
+        live_scorer = TemporalPaymentScorer(Path(checkpoint), float(threshold) if threshold else None)
     if configured:
         try:
             credentials = json.loads(configured)
@@ -388,14 +433,14 @@ def create_app_from_env() -> FastAPI:
             raise ValueError("FRAUD_CASE_CREDENTIALS_JSON must map analyst IDs to credentials.")
         return create_app(
             database, credentials=credentials, graph_backend=graph_backend,
-            public_demo=os.getenv("FRAUD_CASE_PUBLIC_DEMO", "").lower() == "true",
+            public_demo=public_demo,
             bootstrap_demo=os.getenv("FRAUD_CASE_BOOTSTRAP_DEMO", "").lower() == "true",
-            alert_webhook=alert_webhook,
+            alert_webhook=alert_webhook, live_scorer=live_scorer,
         )
     return create_app(
         database, os.getenv("FRAUD_CASE_ANALYST"), os.getenv("FRAUD_CASE_TOKEN"),
         graph_backend=graph_backend,
-        public_demo=os.getenv("FRAUD_CASE_PUBLIC_DEMO", "").lower() == "true",
+        public_demo=public_demo,
         bootstrap_demo=os.getenv("FRAUD_CASE_BOOTSTRAP_DEMO", "").lower() == "true",
-        alert_webhook=alert_webhook,
+        alert_webhook=alert_webhook, live_scorer=live_scorer,
     )

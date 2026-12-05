@@ -37,6 +37,9 @@ the returned case version when posting to /cases/{case_id}/reviews.
 
 ## Analyst roles
 
+Use the existing ingest or admin credential for producers that submit live
+payments. Viewer and reviewer credentials can inspect the resulting cases.
+
 For multiple operators, set **FRAUD_CASE_CREDENTIALS_JSON** to an object whose
 keys are analyst IDs. Each value contains **role** and **token** fields, for
 example **{"case-reviewer":{"role":"reviewer","token":"<generated-secret>"}}**.
@@ -52,6 +55,51 @@ when configured. The single-account launch described above grants admin access.
 
 The API verifies permissions on each operation. Review records identify the
 authenticated analyst. Restart the service after changing the credential registry.
+
+## Live payment scoring
+
+Install the case-review dependencies and [CPU PyTorch](https://pytorch.org/get-started/locally/).
+Train the model using [the temporal GNN instructions](TEMPORAL_GNN.md), or use a
+trusted checkpoint from that trainer. Start a private review workspace with
+the same authentication settings as above. Use a fresh database for PaySim
+replays, so synthetic history stays separate from any other payments.
+
+```powershell
+$env:FRAUD_CASE_DATABASE = 'case-data/live-review.sqlite3'
+$env:FRAUD_LIVE_CHECKPOINT = 'outputs/temporal_payment_gnn/temporal_gnn.pt'
+python -m uvicorn src.api.case_review:create_app_from_env --factory --host 127.0.0.1 --port 8001
+```
+
+An authenticated producer sends one event at a time to `POST /live/payments`.
+For batched sources, submit events in event-hour order and use a stable
+transaction ID across retries. Each request includes `transaction_id`,
+`sender_account_id`, `receiver_account_id`, `payment_type`, `amount`, and a UTC
+`timestamp` in Unix seconds. Optional device, IP, bank and merchant IDs become
+evidence for the case. The response contains the score, threshold, checkpoint
+fingerprint and the case ID when a review was created. The normal review queue
+shows these as **Payment model alert** and displays the score in the case.
+
+The service uses completed hours for traffic and endpoint history, just as
+training does. It persists low-scoring payments for future history as well as
+high-scoring payments. A retry returns the original result. Reusing an ID with
+changed input or sending a new payment from an already completed hour returns
+HTTP 409. Scores, history, and qualifying cases commit in one SQLite
+transaction. Keep the workspace database on durable storage and use a feed
+whose delivery ordering fits this contract.
+
+To feed a small chronological sample through the real API, set
+`FRAUD_LIVE_INGEST_TOKEN` to your ingest credential and run this from another
+terminal:
+
+```powershell
+python -m scripts.replay_live_payments data/raw/PS_20174392719_1491204439457_log.csv --limit 500
+```
+
+The checkpoint's validation threshold is used by default. A private operator
+can set `FRAUD_LIVE_THRESHOLD` for an independently evaluated review budget.
+PaySim is synthetic. A live payment provider and threshold evaluated on
+representative traffic are needed before real payments are reviewed. Omitting
+the checkpoint leaves live intake disabled.
 
 ## High-risk ring webhooks
 

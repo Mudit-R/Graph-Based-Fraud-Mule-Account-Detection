@@ -22,6 +22,11 @@ The dataset is simulated, and the graph model's average precision and fixed
 review-budget precision were lower than that baseline on this run. These are
 offline benchmark results, not production fraud results.
 
+Enable the saved checkpoint in the private review API to score incoming
+payments as they arrive. Above-threshold payments enter the analyst queue as
+model alerts and can be opened in the evidence graph. See the
+[live payment scoring setup](CASE_REVIEW.md#live-payment-scoring).
+
 | Held-out measure | Target-only baseline | Temporal GNN |
 | --- | ---: | ---: |
 | ROC-AUC | 94.55% | **95.18%** |
@@ -59,7 +64,9 @@ hosted service guarantees. Full setup, browser coverage and benchmark details:
 ## Architecture
 
 ```text
-PaySim chronological history ──> TemporalPaymentGNN ──> held-out score report
+PaySim chronological history ──> trained checkpoint ──> held-out score report
+
+Ordered payment stream ──> private API + TemporalPaymentGNN ──> analyst queue
 
 Payment batches ──> FastAPI intake ──> SQLite cases / evidence / audit history
                                           │

@@ -124,6 +124,36 @@ class CaseStore:
         finally:
             db.close()
 
+    def record_batch(self, db, batch_id, digest, transactions):
+        """Write the payment facts and typed evidence links in the caller's transaction."""
+        db.execute("INSERT INTO intake_batches VALUES (?, ?)", (batch_id, digest))
+        db.executemany(
+            "INSERT INTO payment_events VALUES (?, ?, ?, ?)",
+            [(batch_id, event["transaction_id"], event["amount"], event["timestamp"])
+             for event in transactions],
+        )
+        db.executemany(
+            "INSERT INTO graph_edges VALUES (?, ?, ?, ?)",
+            [(batch_id, event["transaction_id"], kind, event[kind])
+             for event in transactions for kind in self.GRAPH_FIELDS if event.get(kind)],
+        )
+
+    @staticmethod
+    def record_case(db, batch_id, event_ids, *, risk, typology, exposure, fraud_score):
+        identity = json.dumps([batch_id, event_ids], separators=(",", ":"))
+        case_id = sha256(identity.encode()).hexdigest()
+        db.execute(
+            """INSERT INTO review_cases (id, batch_id, risk, typology, exposure, fraud_score)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (case_id, batch_id, risk, typology, exposure, fraud_score),
+        )
+        db.executemany(
+            "INSERT INTO case_evidence VALUES (?, ?, ?)",
+            [(case_id, batch_id, event_id) for event_id in event_ids],
+        )
+        db.execute("INSERT INTO case_projection (case_id) VALUES (?)", (case_id,))
+        return case_id
+
     def ingest(self, batch_id, transactions, risk_scores, alert_threshold=None):
         ordered = sorted(transactions, key=lambda event: event["transaction_id"])
         payload = json.dumps([ordered, risk_scores], sort_keys=True, separators=(",", ":"))
@@ -143,32 +173,14 @@ class CaseStore:
                 )
                 return {"created": False, "case_ids": [row["id"] for row in case_ids]}
 
-            db.execute("INSERT INTO intake_batches VALUES (?, ?)", (batch_id, digest))
-            db.executemany(
-                "INSERT INTO payment_events VALUES (?, ?, ?, ?)",
-                [(batch_id, event["transaction_id"], event["amount"], event["timestamp"])
-                 for event in ordered],
-            )
-            db.executemany(
-                "INSERT INTO graph_edges VALUES (?, ?, ?, ?)",
-                [(batch_id, event["transaction_id"], kind, event[kind])
-                 for event in ordered for kind in self.GRAPH_FIELDS if event.get(kind)],
-            )
+            self.record_batch(db, batch_id, digest, ordered)
             case_ids = []
             for ring in rings:
-                identity = json.dumps([batch_id, ring.transaction_ids], separators=(",", ":"))
-                case_id = sha256(identity.encode()).hexdigest()
-                db.execute(
-                    """INSERT INTO review_cases (id, batch_id, risk, typology, exposure, fraud_score)
-                       VALUES (?, ?, ?, ?, ?, ?)""",
-                    (case_id, batch_id, ring.risk_level, ring.predicted_ring_type,
-                     ring.total_exposure_inr, ring.fraud_concentration),
+                case_id = self.record_case(
+                    db, batch_id, ring.transaction_ids, risk=ring.risk_level,
+                    typology=ring.predicted_ring_type, exposure=ring.total_exposure_inr,
+                    fraud_score=ring.fraud_concentration,
                 )
-                db.executemany(
-                    "INSERT INTO case_evidence VALUES (?, ?, ?)",
-                    [(case_id, batch_id, event_id) for event_id in ring.transaction_ids],
-                )
-                db.execute("INSERT INTO case_projection (case_id) VALUES (?)", (case_id,))
                 if alert_threshold is not None and ring.fraud_concentration >= alert_threshold:
                     now = time.time()
                     # Keep customer, device and account identifiers out of outbound alerts.
@@ -302,9 +314,17 @@ class CaseStore:
                 })
             return snapshots
 
-    def list_cases(self, state, limit, after):
+    def list_cases(self, state, limit, after, *, recent=False):
         with self.connect() as db:
-            if state is None:
+            if recent:
+                rows = db.execute(
+                    """SELECT c.* FROM case_projection p JOIN review_cases c ON c.id = p.case_id
+                       WHERE (? = '' OR p.seq < (SELECT seq FROM case_projection WHERE case_id = ?))
+                         AND (? IS NULL OR c.state = ?)
+                       ORDER BY p.seq DESC LIMIT ?""",
+                    (after, after, state, state, limit),
+                )
+            elif state is None:
                 rows = db.execute(
                     "SELECT * FROM review_cases WHERE id > ? ORDER BY id LIMIT ?", (after, limit)
                 )

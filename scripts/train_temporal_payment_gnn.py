@@ -14,14 +14,7 @@ from torch import nn
 from scripts.evaluate_paysim_history import temporal_split
 from src.evaluation.temporal_ranking import ranking_metrics, select_threshold
 from src.graph.temporal_payment_history import load_payment_history
-from src.models.temporal_payment_gnn import TemporalPaymentGNN
-
-
-FEATURE_NAMES = (
-    "log_amount", "cash_in", "cash_out", "debit", "payment", "transfer",
-    "hour_sin", "hour_cos", "log_prior_hour_volume", "log_prior_3h_volume",
-    "log_prior_24h_volume",
-)
+from src.models.temporal_payment_gnn import FEATURE_NAMES, VOLUME_LOOKBACKS, TemporalPaymentGNN
 
 
 @dataclass(frozen=True)
@@ -49,7 +42,7 @@ def fraud_inputs(history):
     hours = steps * (2 * np.pi / 24)
     previous_counts = [
         np.log1p(completed[steps] - completed[np.maximum(steps - lookback, 0)])
-        for lookback in (1, 3, 24)
+        for lookback in VOLUME_LOOKBACKS
     ]
     features = np.empty((len(steps), len(FEATURE_NAMES)), dtype=np.float32)
     features[:, 0] = history.targets[:, 0]

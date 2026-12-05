@@ -124,7 +124,7 @@ function highlightQueue() {
 async function loadQueue({ append = false } = {}) {
   if (!capabilities.has("read_cases")) return;
   const run = ++queueRun;
-  const query = new URLSearchParams({ limit: String(PAGE_SIZE) });
+  const query = new URLSearchParams({ limit: String(PAGE_SIZE), recent: "true" });
   if (byId("state-filter").value) query.set("state", byId("state-filter").value);
   if (append && rows.length) query.set("after", rows.at(-1).id);
   const { cases } = await api("/cases?" + query);
@@ -187,6 +187,9 @@ function renderCase(data) {
   byId("case-risk").textContent = pretty(data.risk);
   byId("case-exposure").textContent = formatMoney.format(data.exposure);
   byId("case-count").textContent = data.transactions.length;
+  const isModelAlert = data.typology === "payment_model_alert";
+  byId("model-score-metric").hidden = !isModelAlert;
+  byId("model-score").textContent = isModelAlert ? data.fraud_score.toFixed(3) : "";
   renderPayments(data.transactions);
   renderReview(data);
   byId("empty").hidden = true;
