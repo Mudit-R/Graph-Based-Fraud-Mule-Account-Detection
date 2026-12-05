@@ -1,5 +1,8 @@
 """Live inference matches offline inputs and creates replay-safe analyst cases."""
 import csv
+import hmac
+import json
+import time
 
 import pytest
 import torch
@@ -9,7 +12,8 @@ from scripts.train_temporal_payment_gnn import PaymentTensors
 from src.api.case_review import create_app
 from src.api.live_payments import TemporalPaymentScorer
 from src.graph.temporal_payment_history import load_payment_history
-from src.models.temporal_payment_gnn import FEATURE_NAMES, TemporalPaymentGNN
+from src.models.payment_features import FEATURE_NAMES
+from src.models.temporal_payment_gnn import TemporalPaymentGNN
 
 
 TOKEN = "local-test-only-live-payment-token-not-for-deployment"
@@ -100,3 +104,37 @@ def test_case_queue_retry_and_late_input(tmp_path):
         changed = {**payment(2, 2), "amount": 25.0}
         assert client.post("/live/payments", json=changed, headers=AUTH).status_code == 409
         assert len(client.get("/cases", headers=AUTH).json()["cases"]) == 2
+
+
+def test_signed_feed_checks_time_and_body_and_reuses_case(tmp_path):
+    class Scorer:
+        model_id, threshold, neighbors, window = "test-checkpoint", 0.5, 8, 24
+
+        def score(self, features, hour, histories):
+            return 0.8
+
+    secret = "synthetic-test-feed-secret-only-never-deploy"
+    app = create_app(tmp_path / "signed.sqlite3", "analyst", TOKEN, live_scorer=Scorer(),
+                     live_feed_secret=secret)
+    body = json.dumps(payment(1, 1)).encode()
+
+    def headers(data, timestamp):
+        value = str(timestamp)
+        digest = hmac.digest(secret.encode(), value.encode() + b"." + data, "sha256").hex()
+        return {"X-Payment-Timestamp": value, "X-Payment-Signature": digest}
+
+    with TestClient(app) as client:
+        now = int(time.time())
+        url = "/live/payment-webhook"
+        assert client.post(url, content=body).status_code == 401
+        assert client.post(url, content=body, headers=headers(body, now - 301)).status_code == 401
+        assert client.post(url, content=body + b" ", headers=headers(body, now)).status_code == 401
+        large = b"x" * 16_385
+        assert client.post(url, content=large, headers=headers(large, now)).status_code == 413
+        invalid = b"{}"
+        assert client.post(url, content=invalid, headers=headers(invalid, now)).status_code == 422
+        accepted = client.post(url, content=body, headers=headers(body, now))
+        assert accepted.status_code == 201, accepted.text
+        replay = client.post(url, content=body, headers=headers(body, now))
+        assert replay.status_code == 200
+        assert replay.json()["case_id"] == accepted.json()["case_id"]

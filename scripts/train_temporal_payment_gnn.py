@@ -14,7 +14,8 @@ from torch import nn
 from scripts.evaluate_paysim_history import temporal_split
 from src.evaluation.temporal_ranking import ranking_metrics, select_threshold
 from src.graph.temporal_payment_history import load_payment_history
-from src.models.temporal_payment_gnn import FEATURE_NAMES, VOLUME_LOOKBACKS, TemporalPaymentGNN
+from src.models.payment_features import FEATURE_NAMES, VOLUME_LOOKBACKS
+from src.models.temporal_payment_gnn import TemporalPaymentGNN
 
 
 @dataclass(frozen=True)

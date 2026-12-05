@@ -5,12 +5,10 @@ import json
 import math
 from pathlib import Path
 
-import torch
+import numpy as np
 
 from src.api.case_store import CaseStore, Conflict
-from src.models.temporal_payment_gnn import (
-    FEATURE_NAMES, PAYMENT_KINDS, VOLUME_LOOKBACKS, TemporalPaymentGNN,
-)
+from src.models.payment_features import FEATURE_NAMES, PAYMENT_KINDS, VOLUME_LOOKBACKS
 
 
 LIVE_TYPOLOGY = "payment_model_alert"
@@ -19,8 +17,11 @@ LIVE_TYPOLOGY = "payment_model_alert"
 class TemporalPaymentScorer:
     def __init__(self, checkpoint_path: Path, threshold: float | None = None):
         contents = checkpoint_path.read_bytes()
-        checkpoint = torch.load(BytesIO(contents), map_location="cpu", weights_only=True)
-        if not checkpoint["use_history"] or tuple(checkpoint["target_features"]) != FEATURE_NAMES:
+        if checkpoint_path.suffix.lower() == ".onnx":
+            checkpoint, self._predict = self._load_onnx(contents)
+        else:
+            checkpoint, self._predict = self._load_torch(contents)
+        if tuple(checkpoint["target_features"]) != FEATURE_NAMES:
             raise ValueError("Expected a temporal GNN checkpoint with the current payment features.")
         config = checkpoint["config"]
         self.neighbors = config["neighbors"]
@@ -31,37 +32,74 @@ class TemporalPaymentScorer:
         if not 0 < self.threshold < 1:
             raise ValueError("Live payment score threshold must be between 0 and 1.")
         width = len(FEATURE_NAMES)
-        self.center = checkpoint["feature_center"]
-        self.scale = checkpoint["feature_scale"]
+        self.center = np.asarray(checkpoint["feature_center"], dtype=np.float32)
+        self.scale = np.asarray(checkpoint["feature_scale"], dtype=np.float32)
         if (self.center.shape != (width,) or self.scale.shape != (width,)
-                or not torch.isfinite(self.center).all()
-                or not torch.isfinite(self.scale).all() or not (self.scale > 0).all()):
+                or not np.isfinite(self.center).all()
+                or not np.isfinite(self.scale).all() or not (self.scale > 0).all()):
             raise ValueError("Checkpoint normalization does not match the payment features.")
-        self.model = TemporalPaymentGNN(width, width + 2, config["width"], config["heads"])
-        self.model.load_state_dict(checkpoint["model"])
-        self.model.eval()
         self.model_id = sha256(contents).hexdigest()
 
-    @torch.inference_mode()
-    def score(self, features, hour, histories):
-        target = ((torch.tensor([features], dtype=torch.float32) - self.center) / self.scale).clamp(-12, 12)
+    @staticmethod
+    def _load_torch(contents):
+        import torch
+        from src.models.temporal_payment_gnn import TemporalPaymentGNN
+
+        checkpoint = torch.load(BytesIO(contents), map_location="cpu", weights_only=True)
+        if not checkpoint["use_history"]:
+            raise ValueError("Expected a temporal GNN checkpoint with transaction history.")
+        config = checkpoint["config"]
         width = len(FEATURE_NAMES)
-        messages = torch.zeros((1, 2, self.neighbors, width + 2), dtype=torch.float32)
-        mask = torch.zeros((1, 2, self.neighbors), dtype=torch.bool)
+        model = TemporalPaymentGNN(width, width + 2, config["width"], config["heads"])
+        model.load_state_dict(checkpoint["model"])
+        model.eval()
+
+        @torch.inference_mode()
+        def predict(target, messages, mask):
+            return torch.sigmoid(model(*(torch.from_numpy(array)
+                                         for array in (target, messages, mask)))).item()
+
+        return checkpoint, predict
+
+    @staticmethod
+    def _load_onnx(contents):
+        import onnxruntime as ort
+
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        session = ort.InferenceSession(contents, options, providers=["CPUExecutionProvider"])
+        checkpoint = json.loads(session.get_modelmeta().custom_metadata_map["fraud_payment_contract"])
+
+        def predict(target, messages, mask):
+            output, = session.run(["score"], {"target": target, "messages": messages, "mask": mask})
+            return output.item()
+
+        return checkpoint, predict
+
+    def _normalize(self, features):
+        return np.clip((np.asarray(features, dtype=np.float32) - self.center) / self.scale, -12, 12)
+
+    def score(self, features, hour, histories):
+        target = self._normalize([features])
+        width = len(FEATURE_NAMES)
+        messages = np.zeros((1, 2, self.neighbors, width + 2), dtype=np.float32)
+        mask = np.zeros((1, 2, self.neighbors), dtype=np.bool_)
         for endpoint, rows in enumerate(histories):
             if not rows:
                 continue
-            history = torch.tensor([json.loads(row["features"]) for row in rows], dtype=torch.float32)
             count = len(rows)
-            messages[0, endpoint, :count, :width] = ((history - self.center) / self.scale).clamp(-12, 12)
-            messages[0, endpoint, :count, width] = torch.tensor([
-                math.log1p(hour - row["hour"]) / math.log1p(self.window) for row in rows
+            messages[0, endpoint, :count, :width] = self._normalize([
+                json.loads(row["features"]) for row in rows
             ])
-            messages[0, endpoint, :count, width + 1] = torch.tensor([row["incoming"] for row in rows])
+            messages[0, endpoint, :count, width] = [
+                math.log1p(hour - row["hour"]) / math.log1p(self.window) for row in rows
+            ]
+            messages[0, endpoint, :count, width + 1] = [row["incoming"] for row in rows]
             mask[0, endpoint, :count] = True
-        score = torch.sigmoid(self.model(target, messages, mask)).item()
-        if not math.isfinite(score):
-            raise RuntimeError("Temporal model returned a non-finite score.")
+        score = self._predict(target, messages, mask)
+        if not 0 <= score <= 1:
+            raise RuntimeError("Temporal model returned an invalid score.")
         return score
 
 

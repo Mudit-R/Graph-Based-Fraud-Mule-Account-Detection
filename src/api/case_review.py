@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from hashlib import sha256
+import hmac
 import json
 import logging
 import os
@@ -10,13 +11,15 @@ from pathlib import Path
 from secrets import compare_digest
 from secrets import token_urlsafe
 from threading import Event, Thread
+import time
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 from src.api.case_store import CaseStore, Conflict
 from src.api.ring_webhook import AlertWebhookConfig, RingAlertDispatcher
@@ -93,6 +96,8 @@ class Review(BaseModel):
 
 PROJECTION_PAGE_SIZE = 12
 MAX_PROJECTION_PAGES = 8
+PAYMENT_WEBHOOK_BODY_LIMIT = 16_384
+PAYMENT_WEBHOOK_MAX_AGE = 300
 logger = logging.getLogger(__name__)
 
 
@@ -155,9 +160,13 @@ def create_app(
     webhook_client_factory=None,
     start_alert_worker: bool = True,
     live_scorer=None,
+    live_feed_secret: str | None = None,
 ) -> FastAPI:
     if public_demo and live_scorer is not None:
         raise ValueError("Live payment scoring requires a private case-review workspace.")
+    if live_feed_secret is not None and (live_scorer is None or len(live_feed_secret) < 32
+                                         or not live_feed_secret.isascii()):
+        raise ValueError("Signed intake needs a live model and an ASCII secret of at least 32 characters.")
     if credentials is None:
         if analyst_id is None and token is None and public_demo:
             credentials = {"public-demo": {"role": "viewer", "token": token_urlsafe(48)}}
@@ -255,9 +264,7 @@ def create_app(
 
         live_intake = LivePaymentIntake(store, live_scorer)
 
-        @app.post("/live/payments", dependencies=[can_ingest], status_code=201)
-        def score_payment(request: LivePayment, response: Response):
-            """Ingest one ordered payment, score it and enqueue it for review above threshold."""
+        def accept_live_payment(request: LivePayment, response: Response):
             try:
                 result = live_intake.accept(request.model_dump())
             except Conflict as exc:
@@ -265,6 +272,38 @@ def create_app(
             if not result["created"]:
                 response.status_code = status.HTTP_200_OK
             return result
+
+        @app.post("/live/payments", dependencies=[can_ingest], status_code=201)
+        def score_payment(request: LivePayment, response: Response):
+            """Ingest one ordered payment, score it and enqueue it for review above threshold."""
+            return accept_live_payment(request, response)
+
+        if live_feed_secret is not None:
+            feed_key = live_feed_secret.encode("ascii")
+
+            @app.post("/live/payment-webhook", status_code=201)
+            async def signed_payment(request: Request, response: Response):
+                """Accept a normalized payment signed by the upstream producer."""
+                timestamp = request.headers.get("x-payment-timestamp", "")
+                signature = request.headers.get("x-payment-signature", "")
+                valid_timestamp = len(timestamp) == 10 and timestamp.isascii() and timestamp.isdecimal()
+                if (not valid_timestamp or abs(time.time() - int(timestamp)) > PAYMENT_WEBHOOK_MAX_AGE
+                        or len(signature) != 64 or not signature.isascii()):
+                    raise HTTPException(401, "Missing or expired payment signature.")
+                body = bytearray()
+                async for chunk in request.stream():
+                    if len(body) + len(chunk) > PAYMENT_WEBHOOK_BODY_LIMIT:
+                        raise HTTPException(413, "Payment body is too large.")
+                    body.extend(chunk)
+                mac = hmac.new(feed_key, timestamp.encode("ascii") + b".", sha256)
+                mac.update(body)
+                if not hmac.compare_digest(mac.hexdigest(), signature):
+                    raise HTTPException(401, "Invalid payment signature.")
+                try:
+                    payment = LivePayment.model_validate_json(body)
+                except ValidationError as exc:
+                    raise HTTPException(422, "Invalid payment event.") from exc
+                return await run_in_threadpool(accept_live_payment, payment, response)
 
     @app.get("/health")
     def health():
@@ -417,6 +456,7 @@ def create_app_from_env() -> FastAPI:
     public_demo = os.getenv("FRAUD_CASE_PUBLIC_DEMO", "").lower() == "true"
     live_scorer = None
     checkpoint = os.getenv("FRAUD_LIVE_CHECKPOINT")
+    live_feed_secret = os.getenv("FRAUD_LIVE_FEED_SECRET") or None
     if checkpoint:
         if public_demo:
             raise ValueError("Live payment scoring requires a private case-review workspace.")
@@ -435,12 +475,12 @@ def create_app_from_env() -> FastAPI:
             database, credentials=credentials, graph_backend=graph_backend,
             public_demo=public_demo,
             bootstrap_demo=os.getenv("FRAUD_CASE_BOOTSTRAP_DEMO", "").lower() == "true",
-            alert_webhook=alert_webhook, live_scorer=live_scorer,
+            alert_webhook=alert_webhook, live_scorer=live_scorer, live_feed_secret=live_feed_secret,
         )
     return create_app(
         database, os.getenv("FRAUD_CASE_ANALYST"), os.getenv("FRAUD_CASE_TOKEN"),
         graph_backend=graph_backend,
         public_demo=public_demo,
         bootstrap_demo=os.getenv("FRAUD_CASE_BOOTSTRAP_DEMO", "").lower() == "true",
-        alert_webhook=alert_webhook, live_scorer=live_scorer,
+        alert_webhook=alert_webhook, live_scorer=live_scorer, live_feed_secret=live_feed_secret,
     )

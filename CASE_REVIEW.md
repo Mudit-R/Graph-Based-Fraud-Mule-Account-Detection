@@ -101,6 +101,31 @@ PaySim is synthetic. A live payment provider and threshold evaluated on
 representative traffic are needed before real payments are reviewed. Omitting
 the checkpoint leaves live intake disabled.
 
+### Hosted runtime and signed feed
+
+`requirements-live-case-review.txt` installs the ONNX runtime for the
+checked-in `artifacts/temporal-payment-paysim.onnx` model. The export contains
+the trained PaySim weights, normalization statistics, checkpoint fingerprint
+and validation threshold. Source payment rows stay in the original dataset.
+Set `FRAUD_LIVE_CHECKPOINT` to the ONNX artifact to run inference on CPU.
+
+For an upstream producer that signs deliveries, set `FRAUD_LIVE_FEED_SECRET`
+in the service secret store and send the same normalized event to
+`POST /live/payment-webhook`. Supply the current Unix time in seconds as
+`X-Payment-Timestamp`. Set `X-Payment-Signature` to the lowercase hex
+HMAC-SHA256 of the timestamp, a literal period and the exact request body, in
+that order. The signing timestamp is separate from the payment's event time.
+Resign retries with the current delivery time and preserve the payment ID.
+Replies use the same scoring and deduplication rules as bearer-token intake.
+
+At a minimum a provider adapter needs a stable payment ID, stable sender and
+receiver IDs, event time, amount and payment type. Forward only these fields
+and the optional investigation identifiers you intend to retain. A provider
+that signs its own webhook format needs an adapter to verify and normalize
+that format before forwarding it. Use a private workspace backed by durable
+storage for a real feed. A free Render web service can demonstrate the
+synthetic flow, and its SQLite files are temporary.
+
 ## High-risk ring webhooks
 
 The case API can send a signed, redacted alert when a newly detected ring's
