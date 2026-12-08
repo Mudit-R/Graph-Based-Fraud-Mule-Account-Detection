@@ -29,6 +29,36 @@
       <p class="muted">The public demo contains synthetic payments and is read-only.</p>
     </form>
 
+    <nav id="analyst-views" class="view-switch" aria-label="Analyst views" hidden>
+      <button id="show-payment-alerts" type="button" aria-controls="workspace" aria-pressed="true">Payment alerts</button>
+      <button id="show-account-risk" type="button" aria-controls="account-risk" aria-pressed="false">Account risk</button>
+    </nav>
+
+    <section id="account-risk" class="workspace" aria-labelledby="account-risk-title" hidden>
+      <article class="card stack">
+        <h2 id="account-risk-title">Account risk</h2>
+        <p id="risk-snapshot" class="muted"></p>
+        <form id="risk-search" class="stack">
+          <label for="risk-query">Find an account</label>
+          <div class="view-switch">
+            <input id="risk-query" type="search" maxlength="96" placeholder="Account ID" spellcheck="false">
+            <button type="submit">Search</button>
+          </div>
+        </form>
+        <p id="risk-status" class="muted" role="status"></p>
+        <ul id="risk-accounts" class="queue-list" aria-label="Ranked accounts"></ul>
+        <div class="view-switch">
+          <button id="risk-previous" class="quiet" type="button" hidden>Previous</button>
+          <button id="risk-next" class="quiet" type="button" hidden>Next</button>
+        </div>
+      </article>
+      <article class="card stack" aria-labelledby="risk-detail-title">
+        <h2 id="risk-detail-title" tabindex="-1">Account evidence</h2>
+        <p id="risk-detail-summary" class="muted">Select an account to see related review cases.</p>
+        <ul id="risk-case-list" class="queue-list" aria-label="Cases linked to the account"></ul>
+      </article>
+    </section>
+
     <div id="workspace" class="workspace" hidden>
       <aside class="card queue" aria-labelledby="queue-title">
         <div class="section-head">
@@ -65,7 +95,7 @@
           <section class="card case-summary">
             <div class="section-head">
               <div>
-                <h2 id="case-title"></h2>
+                <h2 id="case-title" tabindex="-1"></h2>
                 <p id="case-meta" class="muted"></p>
               </div>
               <span id="case-state" class="status"></span>

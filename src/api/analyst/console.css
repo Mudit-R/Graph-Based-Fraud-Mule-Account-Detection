@@ -38,6 +38,13 @@ main { padding-top: 26px; padding-bottom: 50px; }
 .intake { min-width: 0; }
 .intake input { width: 100%; max-width: 100%; font-size: .84rem; }
 .workspace.intake-only { grid-template-columns: minmax(0, 420px); }
+.view-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#analyst-views { margin-bottom: 16px; }
+#analyst-views button[aria-pressed="false"] { color: var(--ink); background: var(--surface); border-color: var(--border); }
+#account-risk { grid-template-columns: minmax(0, 380px) minmax(0, 1fr); }
+#account-risk article { min-width: 0; }
+#risk-query { width: 100%; flex: 1 1 140px; }
+#risk-detail-title { overflow-wrap: anywhere; }
 .account { display: flex; gap: 10px; align-items: center; }
 #identity { font-size: .85rem; color: #dae7ec; overflow-wrap: anywhere; }
 .queue-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 7px; }
@@ -108,6 +115,7 @@ th { background: #f1f5f6; }
 .review-form button { justify-self: start; }
 @media (max-width: 720px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
+  #account-risk { grid-template-columns: minmax(0, 1fr); }
   .queue { position: static; }
   .account { flex-wrap: wrap; justify-content: flex-end; }
   .queue-list { max-height: 255px; overflow: auto; }

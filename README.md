@@ -39,6 +39,29 @@ training pool, selects a checkpoint and threshold on validation data, then
 scores the untouched test window at its original class distribution. Full split
 sizes, replay instructions and raw metrics are in [TEMPORAL_GNN.md](TEMPORAL_GNN.md).
 
+### Offline account-ranking experiment
+
+This experiment scores an account. The [XGBoost baseline](src/models/baselines.py)
+uses summary features for each account. The [GATv2 model](src/models/gat.py)
+learns to weight information from neighboring accounts and produces one risk
+score per account. The [hybrid script](scripts/train_hybrid_ensemble.py) appends
+that score to the 22 existing account features and gives those 23 inputs to
+XGBoost for a final ranking. The incoming payment API uses `TemporalPaymentGNN`.
+
+The analyst console exposes this ranking in **Account risk** when a score
+snapshot is configured. Search by account ID, open a linked review case, and
+follow the matching payment in the evidence graph. Demo bootstrap enables a
+bundled synthetic snapshot. See the [setup and snapshot format](ACCOUNT_RISK.md).
+
+The legacy account reports disagree. `outputs/final_results.json` lists 92.47%
+ROC-AUC and 96 of the top 100 for the hybrid. Another account report lists
+87.47% and 75 of the top 100, matching the locally generated hybrid output.
+These are historical account figures. The current hybrid script computes its
+GAT features on the full graph before splitting accounts and searches for a
+threshold on the test labels. A reliable account benchmark needs a graph and
+features built using only information available at each cutoff, a separate
+validation split, and one untouched test split shared by all models.
+
 ### Cross-case fraud investigation
 
 The FastAPI application ingests payment batches, groups linked transactions into

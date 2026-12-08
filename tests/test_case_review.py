@@ -308,7 +308,24 @@ def test_public_demo_bootstraps_synthetic_cases_and_stays_read_only(tmp_path):
         assert session.status_code == 200
         assert session.json() == {
             "analyst_id": "public-demo", "role": "viewer", "capabilities": ["read_cases"],
+            "account_risk_available": True,
         }
+        ranking = client.get("/accounts/risk", params={"q": "west", "limit": 1})
+        assert ranking.status_code == 200
+        assert ranking.headers["Cache-Control"] == "no-store"
+        assert ranking.json()["synthetic"] and ranking.json()["total"] == 2
+        account = ranking.json()["accounts"][0]
+        second_page = client.get("/accounts/risk", params={"q": "west", "limit": 1, "offset": 1})
+        assert account["rank"] < second_page.json()["accounts"][0]["rank"]
+        detail = client.get(f"/accounts/risk/{account['account_id']}")
+        assert detail.status_code == 200
+        linked_case, = detail.json()["cases"]
+        graph = client.get(f"/cases/{linked_case['id']}/graph", params={
+            "anchor_type": "event", "anchor_id": linked_case["event_id"],
+        })
+        assert graph.status_code == 200
+        assert any(node["label"] == "demo-cross-shared-device" for node in graph.json()["nodes"])
+        assert client.get("/accounts/risk/unknown-account").status_code == 404
         cases = client.get("/cases").json()["cases"]
         assert len(cases) >= 3
         assert client.post("/batches", json=batch_payload()).status_code == 403

@@ -15,9 +15,11 @@ RUN mkdir -p /app/case-data && chown -R neo4j:neo4j /app
 WORKDIR /app
 COPY src/__init__.py /app/src/__init__.py
 COPY src/api/__init__.py src/api/case_review.py src/api/case_store.py src/api/case_neo4j.py /app/src/api/
+COPY src/api/account_risk.py src/api/ring_webhook.py /app/src/api/
 COPY src/graph/__init__.py src/graph/ring_detector.py /app/src/graph/
 COPY src/api/analyst/ /app/src/api/analyst/
 COPY examples/cross-case-review-batches.json /app/examples/cross-case-review-batches.json
+COPY examples/account-risk-demo.json /app/examples/account-risk-demo.json
 COPY scripts/run_render_demo.sh /app/run_render_demo.sh
 RUN chown -R neo4j:neo4j /app
 

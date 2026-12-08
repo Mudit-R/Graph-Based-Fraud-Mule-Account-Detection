@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
+from src.api.account_risk import AccountRiskSnapshot, DEMO_SNAPSHOT, create_router as create_account_risk_router
 from src.api.case_store import CaseStore, Conflict
 from src.api.ring_webhook import AlertWebhookConfig, RingAlertDispatcher
 
@@ -156,12 +157,17 @@ def create_app(
     graph_backend=None,
     public_demo: bool = False,
     bootstrap_demo: bool = False,
+    account_risk_snapshot: Path | None = None,
     alert_webhook: AlertWebhookConfig | None = None,
     webhook_client_factory=None,
     start_alert_worker: bool = True,
     live_scorer=None,
     live_feed_secret: str | None = None,
 ) -> FastAPI:
+    if public_demo and account_risk_snapshot is not None:
+        raise ValueError("Public demo mode can only serve the bundled synthetic account snapshot.")
+    snapshot_path = account_risk_snapshot or (DEMO_SNAPSHOT if bootstrap_demo else None)
+    account_risk = AccountRiskSnapshot.load(snapshot_path) if snapshot_path is not None else None
     if public_demo and live_scorer is not None:
         raise ValueError("Live payment scoring requires a private case-review workspace.")
     if live_feed_secret is not None and (live_scorer is None or len(live_feed_secret) < 32
@@ -305,6 +311,12 @@ def create_app(
                     raise HTTPException(422, "Invalid payment event.") from exc
                 return await run_in_threadpool(accept_live_payment, payment, response)
 
+    if account_risk is not None:
+        app.include_router(create_account_risk_router(
+            account_risk, store, can_read, synthetic=account_risk_snapshot is None,
+            live_scoring=live_scorer is not None,
+        ))
+
     @app.get("/health")
     def health():
         with store.connect() as db:
@@ -414,6 +426,8 @@ def create_app(
         }
         if graph_backend is not None and "read_cases" in capabilities:
             result["cross_case_available"] = True
+        if account_risk is not None and "read_cases" in capabilities:
+            result["account_risk_available"] = True
         return result
 
     @app.get("/analyst/demo-batch", dependencies=[can_ingest], include_in_schema=False)
@@ -456,6 +470,8 @@ def create_app_from_env() -> FastAPI:
     public_demo = os.getenv("FRAUD_CASE_PUBLIC_DEMO", "").lower() == "true"
     live_scorer = None
     checkpoint = os.getenv("FRAUD_LIVE_CHECKPOINT")
+    account_snapshot_path = os.getenv("FRAUD_ACCOUNT_RISK_SNAPSHOT")
+    account_risk_snapshot = Path(account_snapshot_path) if account_snapshot_path else None
     live_feed_secret = os.getenv("FRAUD_LIVE_FEED_SECRET") or None
     if checkpoint:
         if public_demo:
@@ -475,6 +491,7 @@ def create_app_from_env() -> FastAPI:
             database, credentials=credentials, graph_backend=graph_backend,
             public_demo=public_demo,
             bootstrap_demo=os.getenv("FRAUD_CASE_BOOTSTRAP_DEMO", "").lower() == "true",
+            account_risk_snapshot=account_risk_snapshot,
             alert_webhook=alert_webhook, live_scorer=live_scorer, live_feed_secret=live_feed_secret,
         )
     return create_app(
@@ -482,5 +499,6 @@ def create_app_from_env() -> FastAPI:
         graph_backend=graph_backend,
         public_demo=public_demo,
         bootstrap_demo=os.getenv("FRAUD_CASE_BOOTSTRAP_DEMO", "").lower() == "true",
+        account_risk_snapshot=account_risk_snapshot,
         alert_webhook=alert_webhook, live_scorer=live_scorer, live_feed_secret=live_feed_secret,
     )

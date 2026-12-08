@@ -16,6 +16,12 @@ let queueRun = 0;
 let caseRun = 0;
 let graphRun = 0;
 let sessionRun = 0;
+let riskListRun = 0;
+let riskDetailRun = 0;
+let riskOffset = 0;
+let riskQuery = "";
+let riskLoaded = false;
+let activeRiskAccount = null;
 
 function pretty(value) {
   if (value === "event") return "Payment";
@@ -77,6 +83,23 @@ function disconnect(message = "") {
   queueRun++;
   caseRun++;
   graphRun++;
+  riskListRun++;
+  riskDetailRun++;
+  riskOffset = 0;
+  riskQuery = "";
+  riskLoaded = false;
+  activeRiskAccount = null;
+  byId("risk-query").value = "";
+  byId("risk-accounts").replaceChildren();
+  byId("risk-case-list").replaceChildren();
+  byId("risk-snapshot").textContent = "";
+  byId("risk-status").textContent = "";
+  byId("risk-detail-title").textContent = "Account evidence";
+  byId("risk-detail-summary").textContent = "Select an account to see related review cases.";
+  byId("risk-previous").hidden = true;
+  byId("risk-next").hidden = true;
+  byId("account-risk").hidden = true;
+  byId("analyst-views").hidden = true;
   byId("queue-list").replaceChildren();
   byId("graph-nodes").replaceChildren();
   byId("connections").replaceChildren();
@@ -118,6 +141,94 @@ function button(label, handler) {
 function highlightQueue() {
   for (const item of byId("queue-list").querySelectorAll("button")) {
     item.setAttribute("aria-pressed", String(item.dataset.case === activeCase?.id));
+  }
+}
+
+function showView(accountRisk) {
+  byId("workspace").hidden = accountRisk;
+  byId("account-risk").hidden = !accountRisk;
+  byId("show-account-risk").setAttribute("aria-pressed", String(accountRisk));
+  byId("show-payment-alerts").setAttribute("aria-pressed", String(!accountRisk));
+  if (!accountRisk && activeCase) drawGraph();
+}
+
+function highlightRiskAccount() {
+  for (const control of byId("risk-accounts").querySelectorAll("button")) {
+    control.setAttribute("aria-pressed", String(control.dataset.account === activeRiskAccount));
+  }
+}
+
+async function loadRiskAccounts(offset = 0) {
+  const run = ++riskListRun;
+  const query = new URLSearchParams({ q: riskQuery, offset, limit: PAGE_SIZE });
+  byId("risk-status").textContent = "Loading rankings…";
+  byId("risk-previous").hidden = byId("risk-next").hidden = true;
+  try {
+    const listing = await api("/accounts/risk?" + query);
+    if (run !== riskListRun) return;
+    riskLoaded = true;
+    riskOffset = offset;
+    const source = listing.synthetic ? "Synthetic snapshot" : "Offline snapshot";
+    byId("risk-snapshot").textContent = source + " · " + utc(listing.as_of) + " UTC · " + listing.model_id;
+    byId("risk-status").textContent = listing.total
+      ? `${offset + 1}–${offset + listing.accounts.length} of ${listing.total} ranked accounts`
+      : "No accounts match this search.";
+    byId("risk-accounts").replaceChildren(...listing.accounts.map((entry) => {
+      const li = document.createElement("li");
+      const control = button("", () => loadRiskAccount(entry.account_id));
+      const title = document.createElement("strong");
+      const score = document.createElement("span");
+      title.textContent = entry.account_id;
+      score.textContent = `Rank ${entry.rank} · Model score ${entry.score.toFixed(4)}`;
+      control.dataset.account = entry.account_id;
+      control.append(title, score);
+      li.append(control);
+      return li;
+    }));
+    highlightRiskAccount();
+    byId("risk-previous").hidden = offset === 0;
+    byId("risk-next").hidden = offset + listing.accounts.length >= listing.total;
+  } catch (error) {
+    if (run !== riskListRun) return;
+    byId("risk-status").textContent = "Could not load rankings. Search again to retry.";
+    handleError(error);
+  }
+}
+
+async function loadRiskAccount(accountId) {
+  const run = ++riskDetailRun;
+  activeRiskAccount = accountId;
+  highlightRiskAccount();
+  byId("risk-detail-title").textContent = accountId;
+  byId("risk-detail-title").focus();
+  byId("risk-case-list").replaceChildren();
+  byId("risk-detail-summary").textContent = "Looking up review cases…";
+  try {
+    const detail = await api("/accounts/risk/" + encodeURIComponent(accountId));
+    if (run !== riskDetailRun) return;
+    const caseCount = detail.cases.length;
+    const caseSummary = detail.more_cases ? `Showing the ${caseCount} most recent cases.`
+      : `${caseCount} ${caseCount === 1 ? "linked case" : "linked cases"}.`;
+    byId("risk-detail-summary").textContent = `Rank ${detail.rank} · Model score ${detail.score.toFixed(4)}. ${caseSummary}`;
+    byId("risk-case-list").replaceChildren(...detail.cases.map((entry) => {
+      const li = document.createElement("li");
+      const control = button("", async () => {
+        showView(false);
+        await selectCase(entry.id, { scope: "connected", anchor: { type: "event", id: entry.event_id } });
+        if (activeCase?.id === entry.id && !byId("workspace").hidden) byId("case-title").focus();
+      });
+      const title = document.createElement("strong");
+      const meta = document.createElement("span");
+      title.textContent = "Open " + pretty(entry.typology).toLowerCase();
+      meta.textContent = `${entry.batch_id} · ${pretty(entry.state)} · ${entry.event_id}`;
+      control.append(title, meta);
+      li.append(control);
+      return li;
+    }));
+  } catch (error) {
+    if (run !== riskDetailRun) return;
+    byId("risk-detail-summary").textContent = "Could not load account evidence. Select the account to retry.";
+    handleError(error);
   }
 }
 
@@ -411,7 +522,8 @@ byId("connect").addEventListener("submit", async (event) => {
     byId("import-form").hidden = !capabilities.has("ingest_batches");
     byId("token").value = "";
     byId("connect").hidden = true;
-    byId("workspace").hidden = false;
+    showView(false);
+    byId("analyst-views").hidden = account.account_risk_available !== true;
     byId("disconnect").hidden = false;
     byId(canRead ? "refresh" : "batch-file").focus();
   } catch (error) {
@@ -426,6 +538,18 @@ if (new URLSearchParams(location.search).get("demo") === "1") {
 }
 
 byId("disconnect").addEventListener("click", () => disconnect());
+byId("show-payment-alerts").addEventListener("click", () => showView(false));
+byId("show-account-risk").addEventListener("click", () => {
+  showView(true);
+  if (!riskLoaded) loadRiskAccounts();
+});
+byId("risk-search").addEventListener("submit", (event) => {
+  event.preventDefault();
+  riskQuery = byId("risk-query").value.trim();
+  loadRiskAccounts();
+});
+byId("risk-previous").addEventListener("click", () => loadRiskAccounts(Math.max(0, riskOffset - PAGE_SIZE)));
+byId("risk-next").addEventListener("click", () => loadRiskAccounts(riskOffset + PAGE_SIZE));
 byId("refresh").addEventListener("click", () => loadQueue().catch(handleError));
 byId("load-more").addEventListener("click", () => loadQueue({ append: true }).catch(handleError));
 byId("state-filter").addEventListener("change", () => loadQueue().catch(handleError));

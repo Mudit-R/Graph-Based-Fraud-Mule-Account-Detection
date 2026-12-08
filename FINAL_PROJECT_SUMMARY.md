@@ -1,5 +1,10 @@
 # Graph-Based Fraud & Mule Account Detection — Complete Project & Interview Report
 
+> **Historical account experiment.** The account metrics below conflict with
+> another saved hybrid run. See the [README](README.md#offline-account-ranking-experiment)
+> for the evaluation limits and [TEMPORAL_GNN.md](TEMPORAL_GNN.md) for the
+> separate held-out payment benchmark used to describe the incoming scoring model.
+
 > **Comprehensive End-to-End System Benchmark & Architectural Synthesis**  
 > *Dataset: PaySim 6.36M Payment Transactions | 3.28M Account Nodes | 2.77M Edge Transactions*
 

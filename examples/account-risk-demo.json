@@ -1,0 +1,38 @@
+{
+  "model_id": "demo-gatv2-xgboost-v1",
+  "as_of": "2026-11-25T08:01:40+00:00",
+  "accounts": [
+    {
+      "account_id": "demo-cross-south-account-2",
+      "score": 0.9986583
+    },
+    {
+      "account_id": "demo-cross-south-account-1",
+      "score": 0.99828076
+    },
+    {
+      "account_id": "demo-cross-west-account-1",
+      "score": 0.99828076
+    },
+    {
+      "account_id": "demo-cross-east-account-2",
+      "score": 0.99626535
+    },
+    {
+      "account_id": "demo-cross-west-account-2",
+      "score": 0.99626535
+    },
+    {
+      "account_id": "demo-cross-east-account-1",
+      "score": 0.99106699
+    },
+    {
+      "account_id": "demo-cross-control-account-1",
+      "score": 0.00107534
+    },
+    {
+      "account_id": "demo-cross-control-account-2",
+      "score": 0.00107534
+    }
+  ]
+}
