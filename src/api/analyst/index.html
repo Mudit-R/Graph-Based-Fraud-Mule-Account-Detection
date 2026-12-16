@@ -108,6 +108,23 @@
             </dl>
           </section>
 
+          <section id="explanation" class="card stack" aria-labelledby="explanation-title" hidden>
+            <div class="section-head">
+              <h3 id="explanation-title">What changed the score?</h3>
+              <button id="explain" type="button" class="quiet">Compare histories</button>
+            </div>
+            <p id="explain-status" class="muted" role="status"></p>
+            <div id="explain-results" hidden>
+              <div id="score-bars"></div>
+              <div id="score-effects"></div>
+              <details>
+                <summary>How to read these results</summary>
+                <p>Each bar replays the same payment with a different set of past messages. The vertical line marks the original alert threshold. Each contribution averages the change from adding that history first and last. These effects describe model behavior and cannot establish fraud.</p>
+                <p id="explain-model"></p>
+              </details>
+            </div>
+          </section>
+
           <section class="card" aria-labelledby="graph-title">
             <div class="section-head graph-heading">
               <h3 id="graph-title">Evidence graph</h3>

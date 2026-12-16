@@ -270,6 +270,17 @@ def create_app(
 
         live_intake = LivePaymentIntake(store, live_scorer)
 
+        @app.get("/cases/{case_id}/explanation", dependencies=[can_read])
+        def explain_payment(case_id: str, response: Response):
+            """Return score changes when each endpoint's history is withheld."""
+            response.headers["Cache-Control"] = "no-store"
+            try:
+                return live_intake.explain(case_id)
+            except KeyError as exc:
+                raise HTTPException(404, "No model alert for this case.") from exc
+            except Conflict as exc:
+                raise HTTPException(409, str(exc)) from exc
+
         def accept_live_payment(request: LivePayment, response: Response):
             try:
                 result = live_intake.accept(request.model_dump())

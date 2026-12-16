@@ -126,6 +126,8 @@ class LivePaymentIntake:
                     ON live_payments(sender_account_id, hour DESC, sequence DESC);
                 CREATE INDEX IF NOT EXISTS live_payment_receiver_history
                     ON live_payments(receiver_account_id, hour DESC, sequence DESC);
+                CREATE INDEX IF NOT EXISTS live_payment_alert
+                    ON live_payments(case_id) WHERE case_id IS NOT NULL;
                 CREATE TABLE IF NOT EXISTS live_payment_volume (
                     hour INTEGER PRIMARY KEY, payment_count INTEGER NOT NULL
                 );
@@ -164,6 +166,44 @@ class LivePaymentIntake:
             *(math.log1p(sum(row["payment_count"] for row in volume if row["hour"] >= hour - hours))
               for hours in VOLUME_LOOKBACKS),
         ]
+
+    def explain(self, case_id):
+        """Replay a flagged payment without adding inference work to ingestion."""
+        with self.store.connect() as db:
+            row = db.execute("""
+                SELECT hour, features, sender_account_id, receiver_account_id,
+                       score_threshold, fraud_score, model_id
+                FROM live_payments WHERE case_id = ?
+                """, (case_id,)).fetchone()
+            if row is None:
+                raise KeyError(case_id)
+            if row["model_id"] != self.scorer.model_id:
+                raise Conflict("Load the original model checkpoint to explain this alert.")
+            hour = row["hour"]
+            # Intake is hour-ordered. Excluding the entire current hour also excludes
+            # every payment that arrived after this one, including same-hour peers.
+            sender, receiver = (
+                self._history(db, row[key], hour) for key in ("sender_account_id", "receiver_account_id")
+            )
+
+        features = json.loads(row["features"])
+        full = self.scorer.score(features, hour, [sender, receiver])
+        if not math.isclose(full, row["fraud_score"], abs_tol=1e-6):
+            raise Conflict("Replay differs from the recorded alert. Check the model and history.")
+        neither = self.scorer.score(features, hour, [[], []])
+        sender_only = self.scorer.score(features, hour, [sender, []]) if sender else neither
+        receiver_only = self.scorer.score(features, hour, [[], receiver]) if receiver else neither
+        # Exact two-group Shapley values average the two possible insertion orders.
+        return {
+            "model_id": row["model_id"], "threshold": row["score_threshold"],
+            "window_hours": self.scorer.window, "recorded_score": row["fraud_score"],
+            "scores": {"neither": neither, "sender_only": sender_only,
+                       "receiver_only": receiver_only, "both": full},
+            "sender": {"messages": len(sender), "contribution": (
+                (sender_only - neither) + (full - receiver_only)) / 2},
+            "receiver": {"messages": len(receiver), "contribution": (
+                (receiver_only - neither) + (full - sender_only)) / 2},
+        }
 
     def accept(self, payment):
         transaction_id = payment["transaction_id"]

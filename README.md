@@ -27,6 +27,19 @@ payments as they arrive. Above-threshold payments enter the analyst queue as
 model alerts and can be opened in the evidence graph. See the
 [live payment scoring setup](CASE_REVIEW.md#live-payment-scoring).
 
+Open a **Payment model alert** in a private scoring workspace and select
+**Compare histories**. The console replays the same model with both account
+histories, either one, and neither. It displays the original alert threshold
+and each history's contribution to the score. The two contributions are exact
+two-group Shapley values relative to the same model with empty history. Other
+payment features, including aggregate traffic, stay fixed. This measures model
+behavior, not culpability or the performance of a separately trained baseline.
+
+The read-only `GET /cases/{case_id}/explanation` endpoint requires case read
+access, executes only on demand, and returns counts and scores without
+neighbor identifiers. It rejects a different model hash or a replay that
+fails to match the original score within 0.000001.
+
 | Held-out measure | Target-only baseline | Temporal GNN |
 | --- | ---: | ---: |
 | ROC-AUC | 94.55% | **95.18%** |

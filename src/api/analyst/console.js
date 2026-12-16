@@ -77,6 +77,7 @@ function disconnect(message = "") {
   byId("identity").hidden = true;
   byId("batch-file").value = "";
   activeCase = null;
+  resetExplanation(false);
   selectedAnchor = null;
   graph = null;
   rows = [];
@@ -291,6 +292,62 @@ function renderReview(caseData) {
   }));
 }
 
+function resetExplanation(visible) {
+  byId("explanation").hidden = !visible;
+  byId("explain").disabled = false;
+  byId("explain").hidden = false;
+  byId("explain-status").textContent = "Replay this alert with and without the sender’s and receiver’s earlier payments.";
+  byId("explain-results").hidden = true;
+  byId("score-bars").replaceChildren();
+  byId("score-effects").replaceChildren();
+  byId("explain-model").textContent = "";
+}
+
+function renderExplanation(data) {
+  const { scores, threshold } = data;
+  byId("explain-status").textContent = `Original threshold ${threshold.toFixed(4)} · Prior ${data.window_hours} hours · ` +
+    (scores.neither >= threshold ? "The payment alone still crossed the threshold." : "The score fell below the threshold without history.");
+  const labels = { both: "Both histories", sender_only: "Sender only", receiver_only: "Receiver only", neither: "No history" };
+  byId("score-bars").replaceChildren(...Object.entries(labels).map(([key, label]) => {
+    const row = document.createElement("div");
+    const track = document.createElement("span");
+    const value = document.createElement("strong");
+    track.style.setProperty("--score", scores[key] * 100 + "%");
+    track.style.setProperty("--threshold", threshold * 100 + "%");
+    value.textContent = scores[key].toFixed(4);
+    row.append(label, track, value);
+    return row;
+  }));
+  byId("score-effects").replaceChildren(...["sender", "receiver"].map((key) => {
+    const { messages, contribution } = data[key];
+    const effect = document.createElement("div");
+    const amount = document.createElement("strong");
+    amount.textContent = (contribution > 0 ? "+" : "") + contribution.toFixed(4);
+    effect.append(pretty(key) + " contribution", amount, messages + (messages === 1 ? " message" : " messages"));
+    return effect;
+  }));
+  byId("explain-model").textContent = "Model SHA-256 · " + data.model_id;
+  byId("explain-results").hidden = false;
+  byId("explain").hidden = true;
+}
+
+byId("explain").addEventListener("click", async () => {
+  const selected = activeCase;
+  if (!selected) return;
+  byId("explain").disabled = true;
+  byId("explain-status").textContent = "Replaying payment histories…";
+  try {
+    const data = await api("/cases/" + encodeURIComponent(selected.id) + "/explanation");
+    if (activeCase === selected) renderExplanation(data);
+  } catch (error) {
+    if (activeCase !== selected) return;
+    if (error.status === 401) return handleError(error);
+    byId("explain-status").textContent = error.status === 409 ? error.message :
+      "Could not replay this alert. Check that live scoring is enabled and try again.";
+    byId("explain").disabled = false;
+  }
+});
+
 function renderCase(data) {
   byId("case-title").textContent = pretty(data.typology);
   byId("case-meta").textContent = "Case " + data.id.slice(0, 10) + " · Batch " + data.batch_id;
@@ -299,6 +356,7 @@ function renderCase(data) {
   byId("case-exposure").textContent = formatMoney.format(data.exposure);
   byId("case-count").textContent = data.transactions.length;
   const isModelAlert = data.typology === "payment_model_alert";
+  resetExplanation(isModelAlert);
   byId("model-score-metric").hidden = !isModelAlert;
   byId("model-score").textContent = isModelAlert ? data.fraud_score.toFixed(3) : "";
   renderPayments(data.transactions);

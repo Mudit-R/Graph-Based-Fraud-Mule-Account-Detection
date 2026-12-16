@@ -62,6 +62,17 @@ main { padding-top: 26px; padding-bottom: 50px; }
 .metrics div { background: #f1f5f6; border-radius: 8px; padding: 13px; min-width: 0; }
 .metrics dt { color: var(--muted); font-size: .81rem; }
 .metrics dd { margin: 3px 0 0; font-weight: 650; overflow-wrap: anywhere; }
+.metrics:has(#model-score-metric:not([hidden])) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+#explanation .section-head { flex-wrap: wrap; }
+#explain-results { font-variant-numeric: tabular-nums; }
+#score-bars > div { display: grid; grid-template-columns: 7rem 1fr 3.7rem; align-items: center; gap: 9px; font-size: .87rem; margin: 9px 0; }
+#score-bars strong { text-align: right; }
+#score-bars span { height: 10px; background: linear-gradient(to right, var(--primary) var(--score), #e4ecef var(--score)); border-radius: 3px; position: relative; }
+#score-bars span::after { content: ""; position: absolute; left: var(--threshold); top: -3px; bottom: -3px; width: 2px; background: #b1650e; }
+#score-effects { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 16px 0 12px; }
+#score-effects div { background: #edf5f2; padding: 12px; border-radius: 8px; color: var(--muted); font-size: .84rem; }
+#score-effects strong { display: block; color: var(--ink); font-size: 1.15rem; margin: 3px 0; }
+#explain-results details p { margin-top: 8px; overflow-wrap: anywhere; }
 .status { background: #edf5e9; color: #365330; padding: 5px 9px; border-radius: 6px; font-size: .84rem; white-space: nowrap; }
 button, input, textarea, select { font: inherit; }
 button {
@@ -114,6 +125,8 @@ th { background: #f1f5f6; }
 .review-form { display: grid; gap: 8px; margin-top: 17px; }
 .review-form button { justify-self: start; }
 @media (max-width: 720px) {
+  .metrics:has(#model-score-metric:not([hidden])) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .case-shell, .case > section { min-width: 0; }
   .workspace { grid-template-columns: minmax(0, 1fr); }
   #account-risk { grid-template-columns: minmax(0, 1fr); }
   .queue { position: static; }
