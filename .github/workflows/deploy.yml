@@ -1,10 +1,7 @@
-name: Deploy Interactive Neobrutalism Demo to GitHub Pages
+name: Optional Sentinel GitHub Pages deployment
 
 on:
-  push:
-    branches:
-      - main
-      - master
+  # Production is on Vercel. Pages requires a permitted deployment ref.
   workflow_dispatch:
 
 permissions:

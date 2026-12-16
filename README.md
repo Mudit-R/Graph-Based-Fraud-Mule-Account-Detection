@@ -1,5 +1,17 @@
 # Abuse-Ring Sentinel
 
+[Try the payment risk lab](https://graph-based-fraud-mule-account-dete-lyart.vercel.app/)
+
+Choose a scenario, edit a payment and switch historical events on or off.
+The trained checkpoint runs in your browser. Each export contains the synthetic
+inputs, threshold, four attention heads, history contributions and model hash.
+No login or database connection is required. The analyst API stays private.
+
+Run locally with `python -m http.server 8080 --directory web --bind 127.0.0.1`.
+Use `python -m scripts.export_browser_model` to regenerate the inference weights
+from your trained checkpoint and `node --test tests/test_browser_model.mjs` to
+check the bundled scores against the ONNX replay.
+
 An end-to-end fraud research and analyst-investigation project. It pairs a
 chronological temporal payment GNN with a review console that traces evidence
 through payment graphs and across independently ingested case batches.
