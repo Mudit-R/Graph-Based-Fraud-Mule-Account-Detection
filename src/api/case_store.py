@@ -29,11 +29,14 @@ class CaseStore:
         "dismissed": set(),
     }
 
-    def __init__(self, database: Path):
+    def __init__(self, database: Path, *, connection_factory=None):
         self.database = database
-        database.parent.mkdir(parents=True, exist_ok=True)
+        self.connection_factory = connection_factory
+        if connection_factory is None:
+            database.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
-            db.execute("PRAGMA journal_mode = WAL")
+            if connection_factory is None:
+                db.execute("PRAGMA journal_mode = WAL")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS intake_batches (
                     batch_id TEXT PRIMARY KEY, digest TEXT NOT NULL
@@ -115,8 +118,11 @@ class CaseStore:
 
     @contextmanager
     def connect(self):
-        db = sqlite3.connect(self.database, timeout=5)
-        db.row_factory = sqlite3.Row
+        if self.connection_factory is None:
+            db = sqlite3.connect(self.database, timeout=5)
+            db.row_factory = sqlite3.Row
+        else:
+            db = self.connection_factory()
         try:
             db.execute("PRAGMA foreign_keys = ON")
             with db:
@@ -278,7 +284,7 @@ class CaseStore:
 
     def latest_projection_seq(self) -> int:
         with self.connect() as db:
-            return db.execute("SELECT COALESCE(MAX(seq), 0) FROM case_projection").fetchone()[0]
+            return db.execute("SELECT COALESCE(MAX(seq), 0) AS seq FROM case_projection").fetchone()["seq"]
 
     def projection_page(self, after: int, through: int, limit: int) -> list[dict]:
         """Read one page of source cases and their typed evidence in one snapshot."""

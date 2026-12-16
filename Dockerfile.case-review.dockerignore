@@ -16,6 +16,7 @@
 !src/api/account_risk.py
 !src/api/ring_webhook.py
 !src/api/live_payments.py
+!src/api/case_libsql.py
 !src/models/
 !src/models/__init__.py
 !src/models/payment_features.py

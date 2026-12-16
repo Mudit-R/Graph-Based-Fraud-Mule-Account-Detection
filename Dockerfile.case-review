@@ -22,7 +22,7 @@ FROM review AS scoring
 USER root
 COPY requirements-live-case-review.txt .
 RUN pip install --no-cache-dir -r requirements-live-case-review.txt
-COPY src/api/live_payments.py src/api/
+COPY src/api/live_payments.py src/api/case_libsql.py src/api/
 COPY src/models/__init__.py src/models/payment_features.py src/models/
 COPY artifacts/temporal-payment-paysim.onnx artifacts/
 COPY scripts/check_scoring_image.py scripts/

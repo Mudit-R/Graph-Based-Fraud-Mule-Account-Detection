@@ -163,7 +163,10 @@ def create_app(
     start_alert_worker: bool = True,
     live_scorer=None,
     live_feed_secret: str | None = None,
+    case_connection_factory=None,
 ) -> FastAPI:
+    if public_demo and case_connection_factory is not None:
+        raise ValueError("The public demo cannot use a private case database.")
     if public_demo and account_risk_snapshot is not None:
         raise ValueError("Public demo mode can only serve the bundled synthetic account snapshot.")
     snapshot_path = account_risk_snapshot or (DEMO_SNAPSHOT if bootstrap_demo else None)
@@ -199,7 +202,7 @@ def create_app(
             raise ValueError("Each analyst must use a different bearer token.")
         analysts_by_token[token_digest] = Analyst(name, role)
 
-    store = CaseStore(database)
+    store = CaseStore(database, connection_factory=case_connection_factory)
     alert_dispatcher = (
         RingAlertDispatcher(store, alert_webhook, webhook_client_factory)
         if alert_webhook is not None else None
@@ -484,6 +487,15 @@ def create_app_from_env() -> FastAPI:
     account_snapshot_path = os.getenv("FRAUD_ACCOUNT_RISK_SNAPSHOT")
     account_risk_snapshot = Path(account_snapshot_path) if account_snapshot_path else None
     live_feed_secret = os.getenv("FRAUD_LIVE_FEED_SECRET") or None
+    libsql_url = os.getenv("FRAUD_CASE_LIBSQL_URL")
+    libsql_token = os.getenv("FRAUD_CASE_LIBSQL_TOKEN")
+    connection_factory = None
+    if libsql_url or libsql_token:
+        if public_demo:
+            raise ValueError("The public demo cannot use a private case database.")
+        from src.api.case_libsql import libsql_connection_factory
+
+        connection_factory = libsql_connection_factory(libsql_url, libsql_token)
     if checkpoint:
         if public_demo:
             raise ValueError("Live payment scoring requires a private case-review workspace.")
@@ -504,6 +516,7 @@ def create_app_from_env() -> FastAPI:
             bootstrap_demo=os.getenv("FRAUD_CASE_BOOTSTRAP_DEMO", "").lower() == "true",
             account_risk_snapshot=account_risk_snapshot,
             alert_webhook=alert_webhook, live_scorer=live_scorer, live_feed_secret=live_feed_secret,
+            case_connection_factory=connection_factory,
         )
     return create_app(
         database, os.getenv("FRAUD_CASE_ANALYST"), os.getenv("FRAUD_CASE_TOKEN"),
@@ -512,4 +525,5 @@ def create_app_from_env() -> FastAPI:
         bootstrap_demo=os.getenv("FRAUD_CASE_BOOTSTRAP_DEMO", "").lower() == "true",
         account_risk_snapshot=account_risk_snapshot,
         alert_webhook=alert_webhook, live_scorer=live_scorer, live_feed_secret=live_feed_secret,
+        case_connection_factory=connection_factory,
     )

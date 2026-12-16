@@ -1,3 +1,4 @@
 -r requirements-case-review.txt
 numpy==2.4.6
 onnxruntime==1.32.0
+libsql==0.1.11

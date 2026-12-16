@@ -126,6 +126,14 @@ that format before forwarding it. Use a private workspace backed by durable
 storage for a real feed. A free Render web service can demonstrate the
 synthetic flow, and its SQLite files are temporary.
 
+To use a separate durable libSQL database, set `FRAUD_CASE_LIBSQL_URL` and
+`FRAUD_CASE_LIBSQL_TOKEN` in the private deployment's environment. The service
+initializes the review and model-scoring tables on that database and uses it
+for every transaction. Keep the database token in the hosting secret store.
+The hosted requirements include the libSQL driver. Use a dedicated database
+for each workspace and enable the production producer only after testing a
+signed replay and verifying that its cases survive a service restart.
+
 ## High-risk ring webhooks
 
 The case API can send a signed, redacted alert when a newly detected ring's
