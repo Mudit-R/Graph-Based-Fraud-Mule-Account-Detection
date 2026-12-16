@@ -25,6 +25,22 @@ services:
       - "127.0.0.1:8001:8001"
     volumes:
       - case-data:/app/case-data
+  case-scoring:
+    <<: *case-review
+    profiles: ["scoring"]
+    build:
+      context: .
+      dockerfile: Dockerfile.case-review
+      target: scoring
+    environment:
+      <<: *case-review-env
+      FRAUD_CASE_PUBLIC_DEMO: "false"
+      FRAUD_LIVE_THRESHOLD: "${FRAUD_LIVE_THRESHOLD:-}"
+      FRAUD_LIVE_FEED_SECRET: "${FRAUD_LIVE_FEED_SECRET:-}"
+    ports:
+      - "127.0.0.1:8003:8001"
+    volumes:
+      - scoring-data:/app/case-data
   case-review-neo4j:
     <<: *case-review
     profiles: ["graph"]
@@ -64,5 +80,6 @@ services:
 
 volumes:
   case-data:
+  scoring-data:
   case-data-neo4j:
   neo4j-data:

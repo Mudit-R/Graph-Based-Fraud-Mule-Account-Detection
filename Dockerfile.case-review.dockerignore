@@ -1,6 +1,11 @@
 **
 !Dockerfile.case-review
 !requirements-case-review.txt
+!requirements-live-case-review.txt
+!artifacts/
+!artifacts/temporal-payment-paysim.onnx
+!scripts/
+!scripts/check_scoring_image.py
 !src/
 !src/__init__.py
 !src/api/
@@ -8,6 +13,12 @@
 !src/api/case_review.py
 !src/api/case_store.py
 !src/api/case_neo4j.py
+!src/api/account_risk.py
+!src/api/ring_webhook.py
+!src/api/live_payments.py
+!src/models/
+!src/models/__init__.py
+!src/models/payment_features.py
 !src/api/analyst/
 !src/api/analyst/**
 !src/graph/
@@ -15,4 +26,5 @@
 !src/graph/ring_detector.py
 !examples/
 !examples/case-review-batch.json
+!examples/account-risk-demo.json
 !examples/cross-case-review-batches.json

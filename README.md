@@ -52,6 +52,32 @@ training pool, selects a checkpoint and threshold on validation data, then
 scores the untouched test window at its original class distribution. Full split
 sizes, replay instructions and raw metrics are in [TEMPORAL_GNN.md](TEMPORAL_GNN.md).
 
+### Run a private scoring workspace
+
+Docker Compose can run the bundled ONNX checkpoint on CPU without PyTorch
+or a Neo4j instance. In PowerShell, from the repository root, start a private
+workspace with an ephemeral local credential.
+
+```powershell
+$env:FRAUD_CASE_ANALYST = 'local-analyst'
+$env:FRAUD_CASE_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(36))"
+docker compose -f compose.case-review.yml --profile scoring up --build -d case-scoring
+```
+
+To test the model without a dataset or any writes to your running workspace,
+run `docker compose -f compose.case-review.yml --profile scoring run --rm --no-deps case-scoring python -m scripts.check_scoring_image`.
+It checks three ONNX outputs against PyTorch reference values, replays a
+duplicate payment, and verifies the score breakdown in a temporary database.
+The test uses a 0.5 threshold for its synthetic example only.
+
+Open [the analyst console](http://127.0.0.1:8003/analyst/) and use the local
+token from the same shell. To replay a chronological PaySim sample with
+Python and httpx installed, run
+`python -m scripts.replay_live_payments data/raw/PS_20174392719_1491204439457_log.csv --url http://127.0.0.1:8003 --limit 500`.
+Refresh **Payment alerts** to review any payments above the threshold.
+This profile binds only to loopback, requires authentication and uses a
+separate persistent volume. It does not change the public demo.
+
 ### Offline account-ranking experiment
 
 This experiment scores an account. The [XGBoost baseline](src/models/baselines.py)

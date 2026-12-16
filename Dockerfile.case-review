@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.11-slim AS review
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
@@ -17,3 +17,17 @@ COPY examples/account-risk-demo.json examples/account-risk-demo.json
 USER 10001:10001
 EXPOSE 8001
 CMD ["uvicorn", "src.api.case_review:create_app_from_env", "--factory", "--host", "0.0.0.0", "--port", "8001"]
+
+FROM review AS scoring
+USER root
+COPY requirements-live-case-review.txt .
+RUN pip install --no-cache-dir -r requirements-live-case-review.txt
+COPY src/api/live_payments.py src/api/
+COPY src/models/__init__.py src/models/payment_features.py src/models/
+COPY artifacts/temporal-payment-paysim.onnx artifacts/
+COPY scripts/check_scoring_image.py scripts/
+ENV FRAUD_LIVE_CHECKPOINT=/app/artifacts/temporal-payment-paysim.onnx
+USER 10001:10001
+
+# Keep the default review image small and leave payment intake disabled.
+FROM review AS default-review
